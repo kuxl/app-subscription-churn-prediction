@@ -1,0 +1,7 @@
+feature,test,statistic,p_value,drift_detected
+auto_renew,Chi-Square,0.1904187182888399,0.6625683502213144,False
+support_contacted,Chi-Square,0.00920359393759867,0.9235719082227214,False
+plan_name,Chi-Square,1.9339370539432412,0.7479082355977915,False
+tenure_months,KS,0.2991026785714286,0.667530235075841,False
+billing_cycle,Chi-Square,0.6163359831790911,0.7347918687861209,False
+usage_hours_last_month,KS,0.5072549628083242,0.10269306284134835,False

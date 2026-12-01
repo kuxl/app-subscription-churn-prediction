@@ -1,0 +1,16 @@
+feature,importance
+auto_renew,0.3641977028942274
+support_contacted,0.20531167430748448
+plan_name,0.18028586657412027
+tenure_months,0.16857374158127772
+billing_cycle,0.061274516812070766
+usage_hours_last_month,0.013965475153895854
+add_on_pack,0.005836346965088716
+total_spend,0.00025839725860217055
+usage_per_tenure,0.0001546911299351267
+spend_per_hour,0.0001158394505926642
+monthly_spend,1.3742051722249193e-05
+signup_channel,1.2005820982576126e-05
+device_os,0.0
+country_code,0.0
+discount_type,0.0
