@@ -2,11 +2,19 @@ import pandas as pd
 from scipy.stats import ks_2samp, chi2_contingency
 from src.preprocessing import preprocess_data
 
+MIN_PRODUCTION_SAMPLES = 5
+
 
 def detect_drift():
 
     reference_data = pd.read_csv("data/processed/train.csv")
     production_data = pd.read_csv("logs/predictions.csv")
+
+    if len(production_data) < MIN_PRODUCTION_SAMPLES:
+        raise ValueError(
+            f"At least {MIN_PRODUCTION_SAMPLES} production predictions are required "
+            f"for drift detection; found {len(production_data)}."
+        )
 
     reference_data = preprocess_data(reference_data)
     production_data = preprocess_data(production_data)

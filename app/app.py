@@ -8,6 +8,7 @@ sys.path.insert(0, ".")
 from src.predict import predict
 from src.logger import log_prediction
 from src.monitoring import detect_drift
+from src.monitoring import MIN_PRODUCTION_SAMPLES
 
 st.set_page_config(page_title="RetainIQ | Churn Console", page_icon="🎯", layout="wide")
 
@@ -120,8 +121,16 @@ with tab3:
             st.info("No predictions logged yet. Make a prediction first.")
         elif not os.path.exists("data/processed/train.csv"):
             st.warning("Reference training dataset unavailable.")
+        elif prediction_count < MIN_PRODUCTION_SAMPLES:
+            st.info(
+                f"Collect at least {MIN_PRODUCTION_SAMPLES} predictions before running "
+                f"drift detection. Current sample: {prediction_count}."
+            )
         else:
-            st.session_state["drift_report"] = detect_drift()
+            try:
+                st.session_state["drift_report"] = detect_drift()
+            except ValueError as error:
+                st.warning(str(error))
     if "drift_report" in st.session_state:
         report = st.session_state["drift_report"]
         drift_count = int(report["drift_detected"].sum())
