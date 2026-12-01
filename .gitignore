@@ -22,6 +22,7 @@ data/processed/
 
 # Local DVC remote storage
 dvc-storage/
+.dvc/cache/
 .dvc/tmp/
 
 # Trained models

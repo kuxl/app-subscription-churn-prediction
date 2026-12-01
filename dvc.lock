@@ -1,0 +1,123 @@
+schema: '2.0'
+stages:
+  data_ingestion:
+    cmd: python src/data_ingestion.py
+    deps:
+    - path: data/raw/app_subscription_cancellation_dataset.csv
+      hash: md5
+      md5: 6c64b7a447f9df201d51de584e40946e
+      size: 20149821
+    - path: src/data_ingestion.py
+      hash: md5
+      md5: 58dd32e44444690840aa4efdffb14149
+      size: 741
+    outs:
+    - path: data/ingested/app_subscription.csv
+      hash: md5
+      md5: 260e6cf8918c97a461529e637cd2036b
+      size: 19489206
+  data_preprocessing:
+    cmd: python src/data_preprocessing.py
+    deps:
+    - path: data/ingested/app_subscription.csv
+      hash: md5
+      md5: 260e6cf8918c97a461529e637cd2036b
+      size: 19489206
+    - path: src/data_preprocessing.py
+      hash: md5
+      md5: 1e443a655b93a1489f079a1db8418003
+      size: 1070
+    params:
+      params.yaml:
+        random_state: 42
+        test_size: 0.2
+    outs:
+    - path: data/processed/test.csv
+      hash: md5
+      md5: f23ab06337e66ca839c460017b816b79
+      size: 3840929
+    - path: data/processed/train.csv
+      hash: md5
+      md5: dd69e96edc98c5975f73c0c7f073abe1
+      size: 15373953
+  feature_engineering:
+    cmd: python src/feature_engineering.py
+    deps:
+    - path: data/processed/test.csv
+      hash: md5
+      md5: f23ab06337e66ca839c460017b816b79
+      size: 3840929
+    - path: data/processed/train.csv
+      hash: md5
+      md5: dd69e96edc98c5975f73c0c7f073abe1
+      size: 15373953
+    - path: src/feature_engineering.py
+      hash: md5
+      md5: 9f8cc0c5277b9d95598aa10dff7128fc
+      size: 572
+    params:
+      params.yaml:
+        selected_features:
+        - auto_renew
+        - support_contacted
+        - plan_name
+        - tenure_months
+        - billing_cycle
+        - usage_hours_last_month
+    outs:
+    - path: models/selected_features.pkl
+      hash: md5
+      md5: 8b721400800a991eca5fbcaccacac3a8
+      size: 118
+  model_training:
+    cmd: python src/train.py
+    deps:
+    - path: data/processed/train.csv
+      hash: md5
+      md5: dd69e96edc98c5975f73c0c7f073abe1
+      size: 15373953
+    - path: models/selected_features.pkl
+      hash: md5
+      md5: 8b721400800a991eca5fbcaccacac3a8
+      size: 118
+    - path: src/preprocessing.py
+      hash: md5
+      md5: 20cc1d5e12236872cac5a764c58b8ffe
+      size: 635
+    - path: src/train.py
+      hash: md5
+      md5: 9007677af3b11124f16dd42a57b327f6
+      size: 2734
+    outs:
+    - path: models/model.pkl
+      hash: md5
+      md5: dda8f8dc23693cfa248a9435164b53d7
+      size: 236686
+  model_evaluation:
+    cmd: python src/model_evaluation.py
+    deps:
+    - path: data/processed/test.csv
+      hash: md5
+      md5: f23ab06337e66ca839c460017b816b79
+      size: 3840929
+    - path: models/model.pkl
+      hash: md5
+      md5: dda8f8dc23693cfa248a9435164b53d7
+      size: 236686
+    - path: models/selected_features.pkl
+      hash: md5
+      md5: 8b721400800a991eca5fbcaccacac3a8
+      size: 118
+    - path: src/model_evaluation.py
+      hash: md5
+      md5: 7d06b2007c130b2c255b4f65619e9ee1
+      size: 1211
+    - path: src/preprocessing.py
+      hash: md5
+      md5: 20cc1d5e12236872cac5a764c58b8ffe
+      size: 635
+    outs:
+    - path: reports/metrics.json
+      hash: md5
+      md5: 53bb0efa2f3ccf806d3294322d2e9926
+      size: 169

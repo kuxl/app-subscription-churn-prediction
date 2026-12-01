@@ -1,6 +1,7 @@
 import pandas as pd
 import os
 import joblib
+from contextlib import nullcontext
 import mlflow
 import mlflow.sklearn
 from sklearn.compose import ColumnTransformer
@@ -57,24 +58,28 @@ def train_model():
     tracking_uri = os.getenv("MLFLOW_TRACKING_URI")
     if tracking_uri:
         mlflow.set_tracking_uri(tracking_uri)
-    mlflow.set_experiment("App Subscription Churn Prediction")
+        mlflow.set_experiment("App Subscription Churn Prediction")
 
-    with mlflow.start_run(run_name="Gradient Boosting - Training Script"):
+    run_context = (
+        mlflow.start_run(run_name="Gradient Boosting - Training Script")
+        if tracking_uri
+        else nullcontext()
+    )
+    with run_context:
 
         model.fit(X_train, y_train)
 
-        mlflow.log_params(classifier.get_params())
-        mlflow.log_param("training_samples", X_train.shape[0])
-        mlflow.log_param("selected_features", X_train.shape[1])
-
-        mlflow.sklearn.log_model(
-            model,
-            name="model",
-            input_example=X_train.head(5),
-            serialization_format="cloudpickle"
-        )
-
-        mlflow.set_tag("sprint", "Sprint 4")
+        if tracking_uri:
+            mlflow.log_params(classifier.get_params())
+            mlflow.log_param("training_samples", X_train.shape[0])
+            mlflow.log_param("selected_features", X_train.shape[1])
+            mlflow.sklearn.log_model(
+                model,
+                name="model",
+                input_example=X_train.head(5),
+                serialization_format="cloudpickle"
+            )
+            mlflow.set_tag("sprint", "Sprint 4")
 
         joblib.dump(model, "models/model.pkl")
 
