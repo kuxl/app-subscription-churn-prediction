@@ -13,7 +13,7 @@ from src.monitor_drift import (
     InsufficientDataError,
     compare_data,
     load_inference_logs,
-    run_drift,
+    REFERENCE_PATH,
     write_report
 )
 
@@ -529,25 +529,50 @@ with tab3:
         key="drift_csv"
     )
 
-    reference_path = "data/processed/train.csv"
+    reference_path = REFERENCE_PATH
 
 
     # ------------------------------------------------------
     # CHECK REFERENCE DATASET
     # ------------------------------------------------------
 
-    if not os.path.exists(reference_path):
+    uploaded_reference = None
 
+    if not reference_path.exists():
         st.warning(
-            "Reference training dataset unavailable."
+            "The hosted service does not include the training reference dataset."
         )
+
+        uploaded_reference = st.file_uploader(
+            "Training Reference Dataset (CSV)",
+            type=["csv"],
+            key="drift_reference_csv"
+        )
+
+        st.caption(
+            "Upload data/processed/train.csv from the project. "
+            "The uploaded reference is used only for this browser session."
+        )
+
+    reference_available = reference_path.exists() or uploaded_reference is not None
+
+
+    def load_reference_data():
+        if reference_path.exists():
+            return pd.read_csv(reference_path)
+
+        if uploaded_reference is None:
+            return None
+
+        uploaded_reference.seek(0)
+        return pd.read_csv(uploaded_reference)
 
 
     # ------------------------------------------------------
     # UPLOAD CURRENT DATASET
     # ------------------------------------------------------
 
-    elif uploaded_current is not None:
+    if uploaded_current is not None and reference_available:
 
         try:
 
@@ -555,9 +580,7 @@ with tab3:
                 uploaded_current
             )
 
-            reference_data = pd.read_csv(
-                reference_path
-            )
+            reference_data = load_reference_data()
 
             st.caption(
                 f"Reference: {len(reference_data):,} training rows "
@@ -602,12 +625,15 @@ with tab3:
                 f"Unable to read or compare this CSV: {error}"
             )
 
+    elif uploaded_current is not None:
+        st.info("Upload the training reference CSV above before running drift detection.")
+
 
     # ------------------------------------------------------
     # LOGGED PREDICTION TRAFFIC
     # ------------------------------------------------------
 
-    else:
+    elif reference_available:
 
         st.info(
             "Upload a current dataset to run drift detection. "
@@ -631,10 +657,11 @@ with tab3:
                     load_inference_logs(INFERENCE_LOG_PATH)
                 )
 
-                summary, details = run_drift(
-                    INFERENCE_LOG_PATH,
-                    reference_path
+                summary, details = compare_data(
+                    load_reference_data(),
+                    st.session_state["logged_prediction_records"]
                 )
+                write_report(summary, details)
 
                 st.session_state["drift_report"] = details
 
@@ -668,6 +695,9 @@ with tab3:
                 hide_index=True,
                 use_container_width=True
             )
+
+    else:
+        st.info("Upload the training reference CSV above to enable drift detection.")
 
 
     # ======================================================

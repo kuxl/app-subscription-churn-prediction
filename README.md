@@ -589,13 +589,13 @@ The monitoring module requires the processed training dataset and generated pred
 
 The `.github/workflows/ci-cd.yml` workflow builds the Docker image and checks that the Streamlit health endpoint responds on pull requests to `main` and pushes to `main`. After a successful push to `main`, it publishes `ghcr.io/<owner>/<repository>:latest`; pushing a `v*` version tag also publishes a version-tagged image. The publish job uses the automatically provided `GITHUB_TOKEN`, so no registry password secret is needed.
 
-The workflow publishes the container to GitHub Container Registry (GHCR); deploying it to a running service requires configuring that service to pull the image. Processed training data is excluded from Git, so the built image serves predictions but needs the training reference data separately for drift monitoring.
+The workflow publishes the container to GitHub Container Registry (GHCR). Processed training data is excluded from Git, so the built image serves predictions but needs the training reference data separately for drift monitoring.
 
 ### Render deployment
 
 The root `render.yaml` defines a free Docker web service with Streamlit's health endpoint. To deploy, sign in to Render, create a Blueprint from this GitHub repository, and apply the `render.yaml` configuration. Render will build the Dockerfile and deploy updates from the configured branch.
 
-The free service uses an ephemeral filesystem and may spin down when idle. Prediction logs will not persist across restarts, and the training reference dataset is not included in the image; drift monitoring therefore requires separately provisioning persistent storage and the processed training data.
+The free service uses an ephemeral filesystem and may spin down when idle. Prediction logs will not persist across restarts, and the training reference dataset is not included in the image. In the Drift Monitor tab, upload `data/processed/train.csv` as the training reference, then upload a current CSV or analyze logged predictions. The uploaded reference is kept only for the current browser session. For an always-available reference, provision storage for the processed training data and mount it at `/app/data/processed`.
 
 ## 13. Key Findings
 
