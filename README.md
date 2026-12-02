@@ -117,28 +117,26 @@ MLflow, DVC and Git support experiment tracking, data versioning and source code
 ## 6. Project Structure
 
 ```text
-APP SUBSCRIPTION CHURN/
+app-subscription-churn-prediction/
 │
-├── .dvc/
-│
-├── app/
-│   └── app.py
+├── .dvc/                         # DVC configuration
+├── .github/
+│   └── workflows/                # CI/CD and scheduled drift checks
+├── .streamlit/
+│   └── config.toml
 │
 ├── data/
-│   ├── raw/
-│   ├── processed/
-│   └── processed.dvc
+│   ├── raw/                      # Versioned source dataset
+│   ├── ingested/                 # Ingestion output
+│   ├── processed/                # Train/test datasets
+│   └── monitoring/               # Inference logs
 │
 ├── models/
 │   ├── model.pkl
 │   └── selected_features.pkl
 │
-├── notebooks/
-│   ├── 01_data_understanding.ipynb
-│   ├── 02_model_building.ipynb
-│   └── 03_model_optimization.ipynb
-│
 ├── reports/
+│   ├── metrics.json
 │   ├── model_comparison.csv
 │   ├── shortlisted_models.csv
 │   ├── optimization_comparison.csv
@@ -146,24 +144,37 @@ APP SUBSCRIPTION CHURN/
 │   ├── feature_selection_comparison.csv
 │   ├── final_model_evaluation.csv
 │   ├── validation_test_comparison.csv
-│   └── data_drift_report.csv
+│   ├── data_drift_report.csv
+│   ├── drift_feature_results.csv
+│   ├── drift_report.html
+│   ├── drift_report.json
+│   └── drift_alert.md
 │
 ├── src/
-│   ├── preprocessing.py
-│   ├── train.py
-│   ├── predict.py
+│   ├── data_ingestion.py
+│   ├── data_preprocessing.py
+│   ├── feature_engineering.py
 │   ├── logger.py
-│   └── monitoring.py
+│   ├── model_evaluation.py
+│   ├── monitor_drift.py
+│   ├── monitoring.py
+│   ├── predict.py
+│   ├── preprocessing.py
+│   └── train.py
 │
-├── logs/
-│   └── predictions.csv
-│
-├── .gitignore
+├── app.py
+├── Dockerfile
+├── dvc.lock
+├── dvc.yaml
+├── params.yaml
 ├── requirements.txt
+├── .dockerignore
+├── .dvcignore
+├── .gitignore
 └── README.md
 ```
 
-Local datasets, prediction logs, virtual environments and experiment artifacts are excluded from Git where appropriate.
+Runtime logs (`logs/`), local datasets, virtual environments, MLflow state and other generated artifacts may exist locally but are excluded from this source layout where appropriate.
 
 ## 7. Project Methodology
 
@@ -453,7 +464,7 @@ Dataset storage is currently managed locally. A remote DVC storage location has 
 Every prediction generated through the Streamlit application is recorded in a local CSV file.
 
 ```text
-logs/predictions.csv
+data/monitoring/inference_logs.csv
 ```
 
 ### Logged Information
@@ -463,13 +474,13 @@ logs/predictions.csv
 - Predicted class
 - Estimated churn probability
 
-Prediction logs are excluded from Git to prevent publishing customer-level input records.
+Inference logs are excluded from Git to prevent publishing customer-level input records.
 
 ## 11. Data Drift Monitoring
 
-Data drift detection was implemented using the two-sample Kolmogorov-Smirnov (KS) test for numerical features and the Chi-Square test for categorical features.
+Data drift detection is implemented using the two-sample Kolmogorov-Smirnov (KS) test for numerical features and the Chi-Square test for categorical features. It follows the sample project's production-monitoring pattern: canonical inference logs, structured JSON output, a standalone HTML dashboard, a Markdown alert summary, and a dataset-level drift threshold.
 
-The monitoring module compares the distribution of selected features in the training dataset with incoming logged prediction data.
+The monitoring module compares every shared raw input feature in the training dataset with incoming logged prediction data. Target and prediction metadata columns are excluded.
 
 | Parameter | Description |
 |---|---|
@@ -479,13 +490,15 @@ The monitoring module compares the distribution of selected features in the trai
 | Significance Level | 0.05 |
 | Monitored Features | 6 |
 
-A feature is flagged for potential drift when its p-value is less than 0.05.
+A feature is flagged for potential drift when its Benjamini-Hochberg-adjusted p-value is less than 0.05. Dataset drift is flagged when at least 50% of tested features are flagged.
 
 The monitoring results are displayed in the Streamlit application and saved to:
 
 ```text
 reports/data_drift_report.csv
 ```
+
+Additional generated reports are saved to `reports/drift_report.json`, `reports/drift_report.html`, `reports/drift_feature_results.csv`, and `reports/drift_alert.md`. The optional `ALERT_WEBHOOK_URL` environment variable can be used to send a webhook notification.
 
 Data drift monitoring identifies potential changes in input distributions. Actual model performance monitoring requires observed customer churn outcomes.
 
@@ -532,7 +545,7 @@ http://127.0.0.1:5000
 
 Open a separate terminal from the project root.
 
-Place the raw dataset in `data/raw/` and run the notebooks in order to create the processed datasets and the selected feature artifact. Then execute:
+Place the raw dataset in `data/raw/` and run the DVC pipeline to create the processed datasets and selected feature artifact. Then execute:
 
 ```powershell
 python src/train.py
@@ -549,7 +562,7 @@ python -m src.predict
 ### Step 7: Launch the Streamlit Application
 
 ```powershell
-python -m streamlit run app/app.py
+python -m streamlit run app.py
 ```
 
 Open the application in a browser:
@@ -557,6 +570,8 @@ Open the application in a browser:
 ```text
 http://localhost:8501
 ```
+
+For Docker deployments, mount `data/processed` read-only at `/app/data/processed` for the drift reference data, and mount `data/monitoring` read-write at `/app/data/monitoring` so prediction history persists across container restarts.
 
 ### Step 8: Run Data Drift Monitoring
 
@@ -566,7 +581,21 @@ Generate predictions through the Streamlit application before executing:
 python -m src.monitoring
 ```
 
+Use `python -m src.monitoring --fail-on-drift` as a CI quality gate. A scheduled GitHub Actions workflow is provided at `.github/workflows/scheduled_drift_check.yaml` and uploads the generated drift reports as workflow artifacts.
+
 The monitoring module requires the processed training dataset and generated prediction logs.
+
+### GitHub Actions CI/CD
+
+The `.github/workflows/ci-cd.yml` workflow builds the Docker image and checks that the Streamlit health endpoint responds on pull requests to `main` and pushes to `main`. After a successful push to `main`, it publishes `ghcr.io/<owner>/<repository>:latest`; pushing a `v*` version tag also publishes a version-tagged image. The publish job uses the automatically provided `GITHUB_TOKEN`, so no registry password secret is needed.
+
+The workflow publishes the container to GitHub Container Registry (GHCR); deploying it to a running service requires configuring that service to pull the image. Processed training data is excluded from Git, so the built image serves predictions but needs the training reference data separately for drift monitoring.
+
+### Render deployment
+
+The root `render.yaml` defines a free Docker web service with Streamlit's health endpoint. To deploy, sign in to Render, create a Blueprint from this GitHub repository, and apply the `render.yaml` configuration. Render will build the Dockerfile and deploy updates from the configured branch.
+
+The free service uses an ephemeral filesystem and may spin down when idle. Prediction logs will not persist across restarts, and the training reference dataset is not included in the image; drift monitoring therefore requires separately provisioning persistent storage and the processed training data.
 
 ## 13. Key Findings
 
@@ -591,8 +620,7 @@ The monitoring module requires the processed training dataset and generated pred
 - Missing values in `discount_type` and `usage_hours_last_month` were imputed, which may not reflect the true customer behaviour.
 - Data drift results require sufficiently large and representative incoming data samples.
 - Actual model performance monitoring requires observed churn outcomes.
-- DVC remote storage and cloud deployment have not been configured.
-- Exact deployment dependency compatibility has not been verified.
+- DVC remote storage has not been configured.
 
 ## 15. Conclusion
 

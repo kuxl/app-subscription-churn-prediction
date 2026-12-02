@@ -1,5 +1,1 @@
-[core]
-    no_scm = True
-    remote = local
-['remote "local"']
-    url = ../../dvc-storage
+# Configure a remote with: dvc remote add -d storage <remote-url>

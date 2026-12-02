@@ -19,6 +19,8 @@ mlflow.db-*
 # Processed datasets
 /data/ingested/
 data/processed/
+data/monitoring/*
+!data/monitoring/.gitkeep
 
 # Local DVC remote storage
 dvc-storage/

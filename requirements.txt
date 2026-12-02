@@ -1,7 +1,8 @@
-pandas
-numpy
+pandas==2.2.3
+numpy==2.2.6
 matplotlib
 seaborn
+scipy
 scikit-learn
 jupyter
 mlflow
@@ -12,3 +13,4 @@ xgboost
 ipykernel
 lightgbm
 dvc
+pytest
