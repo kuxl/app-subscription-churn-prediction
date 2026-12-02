@@ -13,6 +13,7 @@ COPY src/ src/
 COPY .streamlit/ .streamlit/
 COPY models/model.pkl models/model.pkl
 COPY models/selected_features.pkl models/selected_features.pkl
+COPY data/reference/drift_reference.csv data/reference/drift_reference.csv
 COPY reports/ reports/
 
 RUN mkdir -p logs && chown -R appuser:appuser /app

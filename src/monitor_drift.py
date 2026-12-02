@@ -18,7 +18,16 @@ from scipy.stats import chi2_contingency, ks_2samp
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGET = "churn_next_month"
-REFERENCE_PATH = ROOT / "data" / "processed" / "train.csv"
+
+
+def resolve_reference_path(root: Path = ROOT) -> Path:
+    training_path = root / "data" / "processed" / "train.csv"
+    if training_path.exists():
+        return training_path
+    return root / "data" / "reference" / "drift_reference.csv"
+
+
+REFERENCE_PATH = resolve_reference_path()
 REPORT_DIR = ROOT / "reports"
 INFERENCE_LOG_PATH = ROOT / "data" / "monitoring" / "inference_logs.csv"
 ALPHA = 0.05

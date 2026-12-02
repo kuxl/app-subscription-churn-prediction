@@ -1,16 +1,6 @@
 pandas==2.2.3
 numpy==2.2.6
-matplotlib
-seaborn
 scipy
 scikit-learn
-jupyter
-mlflow
-optuna
 streamlit
 joblib
-xgboost
-ipykernel
-lightgbm
-dvc
-pytest

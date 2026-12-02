@@ -129,6 +129,7 @@ app-subscription-churn-prediction/
 │   ├── raw/                      # Versioned source dataset
 │   ├── ingested/                 # Ingestion output
 │   ├── processed/                # Train/test datasets
+│   ├── reference/                # Synthetic drift-monitor baseline
 │   └── monitoring/               # Inference logs
 │
 ├── models/
@@ -168,6 +169,7 @@ app-subscription-churn-prediction/
 ├── dvc.yaml
 ├── params.yaml
 ├── requirements.txt
+├── requirements-dev.txt
 ├── .dockerignore
 ├── .dvcignore
 ├── .gitignore
@@ -526,8 +528,10 @@ python -m venv venv
 ### Step 3: Install Dependencies
 
 ```powershell
-pip install -r requirements.txt
+pip install -r requirements-dev.txt
 ```
+
+`requirements.txt` contains the app runtime dependencies. The development file adds the notebooks, training, experiment-tracking and DVC tools.
 
 ### Step 4: Start the MLflow Server
 
@@ -589,13 +593,17 @@ The monitoring module requires the processed training dataset and generated pred
 
 The `.github/workflows/ci-cd.yml` workflow builds the Docker image and checks that the Streamlit health endpoint responds on pull requests to `main` and pushes to `main`. After a successful push to `main`, it publishes `ghcr.io/<owner>/<repository>:latest`; pushing a `v*` version tag also publishes a version-tagged image. The publish job uses the automatically provided `GITHUB_TOKEN`, so no registry password secret is needed.
 
-The workflow publishes the container to GitHub Container Registry (GHCR). Processed training data is excluded from Git, so the built image serves predictions but needs the training reference data separately for drift monitoring.
+The workflow publishes the container to GitHub Container Registry (GHCR). Processed training data is excluded from Git, so hosted apps use the packaged synthetic marginal baseline for drift monitoring.
 
 ### Render deployment
 
 The root `render.yaml` defines a free Docker web service with Streamlit's health endpoint. To deploy, sign in to Render, create a Blueprint from this GitHub repository, and apply the `render.yaml` configuration. Render will build the Dockerfile and deploy updates from the configured branch.
 
-The free service uses an ephemeral filesystem and may spin down when idle. Prediction logs will not persist across restarts, and the training reference dataset is not included in the image. In the Drift Monitor tab, upload `data/processed/train.csv` as the training reference, then upload a current CSV or analyze logged predictions. The uploaded reference is kept only for the current browser session. For an always-available reference, provision storage for the processed training data and mount it at `/app/data/processed`.
+The free service uses an ephemeral filesystem and may spin down when idle. Prediction logs will not persist across restarts. A synthetic marginal baseline is included in the image for drift checks; when available, local `data/processed/train.csv` takes precedence.
+
+### Streamlit Community Cloud
+
+In Streamlit Community Cloud, create an app from this repository's `main` branch with `app.py` as the entry point. The repository includes `data/reference/drift_reference.csv`, a synthetic marginal baseline generated independently per feature, so drift monitoring works without uploading a training file. If `data/processed/train.csv` is available locally, it takes precedence. Upload a current CSV in the Drift Monitor tab, or make predictions and check the logged prediction traffic.
 
 ## 13. Key Findings
 

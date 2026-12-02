@@ -1,0 +1,11 @@
+-r requirements.txt
+matplotlib
+seaborn
+jupyter
+mlflow
+optuna
+xgboost
+ipykernel
+lightgbm
+dvc
+pytest
