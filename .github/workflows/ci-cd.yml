@@ -1,4 +1,4 @@
-name: CI/CD
+name: Churn MLOps CI/CD
 
 on:
   push:
@@ -14,13 +14,141 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHON_VERSION: "3.10"
+  MIN_ACCURACY: "0.70"
+  MAX_ACCURACY_GAP_PCT: "5.0"
+
 jobs:
-  ci:
-    name: Build and smoke test
+  train:
+    name: Test, reproduce DVC pipeline, and validate model
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: |
+            requirements-dev.txt
+            requirements.txt
+
+      - name: Install training and testing dependencies
+        run: python -m pip install -r requirements-dev.txt
+
+      - name: Run tests
+        run: python -m pytest tests/ -v
+
+      - name: Run DVC pipeline
+        run: dvc repro
+
+      - name: Show DVC metrics
+        run: dvc metrics show
+
+      - name: Generate baseline drift report
+        run: python src/monitor_drift.py --generate-sample-data
+
+      - name: Validate model quality
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import sys
+
+          import joblib
+          import pandas as pd
+          from sklearn.metrics import accuracy_score
+
+          from src.preprocessing import preprocess_data
+
+          with open("reports/metrics.json", encoding="utf-8") as file:
+              metrics = json.load(file)
+          model = joblib.load("models/model.pkl")
+
+          train = pd.read_csv("data/processed/train.csv")
+          train_target = train.pop("churn_next_month")
+          train_accuracy = accuracy_score(
+              train_target,
+              model.predict(preprocess_data(train)),
+          )
+          test_accuracy = float(metrics["accuracy"])
+          accuracy_gap_pct = max(0.0, train_accuracy - test_accuracy) * 100
+
+          min_accuracy = float(os.environ["MIN_ACCURACY"])
+          max_gap_pct = float(os.environ["MAX_ACCURACY_GAP_PCT"])
+
+          print(f"Test accuracy: {test_accuracy:.4f} (minimum {min_accuracy:.2f})")
+          print(f"Train accuracy: {train_accuracy:.4f}")
+          print(f"Train-test accuracy gap: {accuracy_gap_pct:.2f} pp (maximum {max_gap_pct:.2f})")
+
+          failures = []
+          if test_accuracy < min_accuracy:
+              failures.append("test accuracy below minimum")
+          if accuracy_gap_pct >= max_gap_pct:
+              failures.append("train-test accuracy gap exceeds maximum")
+
+          if failures:
+              print("QUALITY GATE FAILED: " + "; ".join(failures))
+              sys.exit(1)
+          print("Quality gate passed")
+          PY
+
+      - name: Publish metrics to job summary
+        if: always()
+        run: |
+          if [ -f reports/metrics.json ]; then
+            echo '```json' >> "$GITHUB_STEP_SUMMARY"
+            cat reports/metrics.json >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload model and monitoring artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: churn-model-artifacts
+          path: |
+            models/model.pkl
+            models/selected_features.pkl
+            reports/metrics.json
+            reports/data_drift_report.csv
+            reports/drift_feature_results.csv
+            reports/drift_report.json
+            reports/drift_report.html
+            reports/drift_alert.md
+          if-no-files-found: error
+
+  docker:
+    name: Build, smoke test, and publish container
+    needs: train
+    runs-on: ubuntu-latest
+    env:
+      HAS_DOCKERHUB: ${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}
+      IMAGE_NAME: app-subscription-churn-prediction
+    permissions:
+      contents: read
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Download model artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: churn-model-artifacts
+          path: artifacts
+
+      - name: Place generated artifacts for Docker build
+        run: |
+          mkdir -p models reports
+          cp artifacts/models/model.pkl models/model.pkl
+          cp artifacts/models/selected_features.pkl models/selected_features.pkl
+          cp artifacts/reports/* reports/
 
       - name: Build Docker image
         run: docker build --tag churn-app:${{ github.sha }} .
@@ -39,44 +167,20 @@ jobs:
           docker rm --force churn-app
           exit 1
 
-  publish:
-    name: Publish image to GitHub Container Registry
-    needs: ci
-    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Log in to GitHub Container Registry
+      - name: Log in to Docker Hub
+        if: github.event_name == 'push' && env.HAS_DOCKERHUB == 'true'
         uses: docker/login-action@v3
         with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      - name: Generate image tags
-        id: meta
-        uses: docker/metadata-action@v5
-        with:
-          images: ghcr.io/${{ github.repository }}
-          tags: |
-            type=raw,value=latest,enable={{is_default_branch}}
-            type=ref,event=tag
-            type=sha,prefix=sha-
-
-      - name: Build and push image
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+      - name: Publish image to Docker Hub
+        if: github.event_name == 'push' && env.HAS_DOCKERHUB == 'true'
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+        run: |
+          IMAGE="$DOCKERHUB_USERNAME/$IMAGE_NAME"
+          docker tag "$IMAGE_NAME:latest" "$IMAGE:latest"
+          docker tag "$IMAGE_NAME:latest" "$IMAGE:$GITHUB_SHA"
+          docker push "$IMAGE:latest"
+          docker push "$IMAGE:$GITHUB_SHA"

@@ -1,1 +1,1 @@
-# Configure a remote with: dvc remote add -d storage <remote-url>
+# Raw data is tracked in Git; CI does not require a DVC remote.

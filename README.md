@@ -449,17 +449,15 @@ MLflow enables centralized experiment management and reproducibility.
 
 ## 9. Data Version Control with DVC
 
-DVC was implemented to manage dataset versions separately from source code.
+DVC defines the reproducible ingestion, preprocessing, feature-selection, model-building, and evaluation pipeline.
 
 ### Tracked Data
 
-- Original raw dataset
-- Processed training dataset
-- Processed testing dataset
+- The raw source CSV is tracked directly in Git, matching the sample project's setup.
+- DVC records pipeline stage inputs, outputs, and metrics in `dvc.lock`.
+- Processed datasets are generated locally by the pipeline and excluded from Git.
 
-DVC supports reproducibility by maintaining dataset version information alongside Git commits.
-
-Dataset storage is currently managed locally. A remote DVC storage location has not been configured.
+Run `dvc repro` from the repository root to reproduce the pipeline and `dvc metrics show` to inspect evaluation metrics. A DVC remote is not required because the raw CSV is available in the repository.
 
 ## 10. Prediction Logging
 
@@ -549,10 +547,11 @@ http://127.0.0.1:5000
 
 Open a separate terminal from the project root.
 
-Place the raw dataset in `data/raw/` and run the DVC pipeline to create the processed datasets and selected feature artifact. Then execute:
+The raw dataset is included at `data/raw/app_subscription_cancellation_dataset.csv`. From the project root, run the full ingestion, preprocessing, feature-selection, model-building, and evaluation pipeline:
 
 ```powershell
-python src/train.py
+dvc repro
+dvc metrics show
 ```
 
 ### Step 6: Run Predictions
@@ -579,25 +578,30 @@ For Docker deployments, mount `data/processed` read-only at `/app/data/processed
 
 ### Step 8: Run Data Drift Monitoring
 
-Generate predictions through the Streamlit application before executing:
+Generate predictions through the Streamlit application, then compare the logged inputs with the training reference:
 
 ```powershell
-python -m src.monitoring
+python src/monitor_drift.py
 ```
 
-Use `python -m src.monitoring --fail-on-drift` as a CI quality gate. A scheduled GitHub Actions workflow is provided at `.github/workflows/scheduled_drift_check.yaml` and uploads the generated drift reports as workflow artifacts.
+To exercise the monitor with a synthetic baseline or simulate a shift, run:
 
-The monitoring module requires the processed training dataset and generated prediction logs.
+```powershell
+python src/monitor_drift.py --generate-sample-data
+python src/monitor_drift.py --generate-sample-data --simulate-drift
+```
+
+The scheduled GitHub Actions workflow at `.github/workflows/scheduled_drift_check.yaml` checks for drift, conditionally runs `dvc repro`, validates the retrained model, and uploads drift reports. A manual run can simulate drift or force retraining.
 
 ### GitHub Actions CI/CD
 
-The `.github/workflows/ci-cd.yml` workflow builds the Docker image and checks that the Streamlit health endpoint responds on pull requests to `main` and pushes to `main`. After a successful push to `main`, it publishes `ghcr.io/<owner>/<repository>:latest`; pushing a `v*` version tag also publishes a version-tagged image. The publish job uses the automatically provided `GITHUB_TOKEN`, so no registry password secret is needed.
+The `.github/workflows/ci-cd.yml` workflow runs tests, reproduces the DVC pipeline, checks model quality, and smoke-tests the Docker image. Pull requests validate the image without publishing it. Pushes to `main` or a `v*` tag also publish `latest` and commit-SHA tags to Docker Hub when the `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` repository secrets are configured; otherwise, the image is built and tested without publishing.
 
-The workflow publishes the container to GitHub Container Registry (GHCR). Processed training data is excluded from Git, so hosted apps use the packaged synthetic marginal baseline for drift monitoring.
+The quality gate requires test accuracy of at least 0.70 and a train-test accuracy gap below 5 percentage points. Processed training data is excluded from Git, so hosted apps use the packaged synthetic marginal baseline for drift monitoring.
 
 ### Render deployment
 
-The root `render.yaml` defines a free Docker web service with Streamlit's health endpoint. To deploy, sign in to Render, create a Blueprint from this GitHub repository, and apply the `render.yaml` configuration. Render will build the Dockerfile and deploy updates from the configured branch.
+`render.yaml` is not included. To deploy on Render, create a Docker web service from this repository and use the root `Dockerfile`.
 
 The free service uses an ephemeral filesystem and may spin down when idle. Prediction logs will not persist across restarts. A synthetic marginal baseline is included in the image for drift checks; when available, local `data/processed/train.csv` takes precedence.
 
@@ -628,7 +632,7 @@ In Streamlit Community Cloud, create an app from this repository's `main` branch
 - Missing values in `discount_type` and `usage_hours_last_month` were imputed, which may not reflect the true customer behaviour.
 - Data drift results require sufficiently large and representative incoming data samples.
 - Actual model performance monitoring requires observed churn outcomes.
-- DVC remote storage has not been configured.
+- The raw dataset is stored in Git rather than a DVC remote, so repository size includes the source CSV.
 
 ## 15. Conclusion
 

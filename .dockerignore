@@ -6,6 +6,7 @@ __pycache__/
 .git/
 .github/
 .dvc/
+artifacts/
 .env
 .ipynb_checkpoints/
 experiments/
@@ -19,7 +20,7 @@ mlartifacts/
 dvc.yaml
 dvc.lock
 params.yaml
-requirements-dvc.txt
+requirements-dev.txt
 tests/
 
 models/*

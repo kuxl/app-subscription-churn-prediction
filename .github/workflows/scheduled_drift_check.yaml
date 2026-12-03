@@ -1,34 +1,176 @@
-name: Scheduled data drift check
+name: Scheduled Drift Monitor & Continuous Training
 
 on:
-  workflow_dispatch:
   schedule:
     - cron: "0 0 * * 1"
+  workflow_dispatch:
+    inputs:
+      simulate_drift:
+        description: "Simulate shifted production data for testing"
+        type: boolean
+        default: false
+      force_retrain:
+        description: "Force model retraining even when drift is absent"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  issues: write
+
+env:
+  PYTHON_VERSION: "3.10"
+  MIN_ACCURACY: "0.70"
+  MAX_ACCURACY_GAP_PCT: "5.0"
 
 jobs:
-  drift-check:
+  monitor-and-retrain:
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.10"
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: |
+            requirements-dev.txt
+            requirements.txt
 
-      - name: Install monitoring dependencies
-        run: python -m pip install pandas numpy scipy scikit-learn joblib
+      - name: Install training and monitoring dependencies
+        run: python -m pip install -r requirements-dev.txt
 
-      - name: Run drift monitor
-        run: python -m src.monitoring --fail-on-drift
+      - name: Run statistical drift analysis
+        id: run_drift
+        env:
+          SIMULATE_DRIFT: ${{ github.event.inputs.simulate_drift }}
+        run: |
+          if [ "$SIMULATE_DRIFT" = "true" ]; then
+            python src/monitor_drift.py --generate-sample-data --simulate-drift
+          else
+            python src/monitor_drift.py --generate-sample-data
+          fi
 
-      - name: Publish drift reports
+      - name: Publish drift alert to step summary
+        if: always()
+        run: |
+          if [ -f reports/drift_alert.md ]; then
+            cat reports/drift_alert.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Evaluate drift and retraining decision
+        id: evaluate_drift
+        env:
+          FORCE_RETRAIN: ${{ github.event.inputs.force_retrain }}
+        run: |
+          python - <<'PY'
+          import json
+          import os
+
+          with open("reports/drift_report.json", encoding="utf-8") as file:
+              report = json.load(file)
+
+          drift_detected = bool(report["summary"]["drift_detected"])
+          force_retrain = os.environ.get("FORCE_RETRAIN", "false").lower() == "true"
+          should_retrain = drift_detected or force_retrain
+
+          print(f"Dataset drift detected: {drift_detected}")
+          print(f"Continuous retraining triggered: {should_retrain}")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              output.write(f"drift_detected={str(drift_detected).lower()}\n")
+              output.write(f"should_retrain={str(should_retrain).lower()}\n")
+          PY
+
+      - name: Execute DVC retraining pipeline
+        if: steps.evaluate_drift.outputs.should_retrain == 'true'
+        run: |
+          python -m pytest tests/ -v
+          dvc repro --force
+          dvc metrics show
+
+      - name: Validate retrained model quality
+        if: steps.evaluate_drift.outputs.should_retrain == 'true'
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import sys
+
+          import joblib
+          import pandas as pd
+          from sklearn.metrics import accuracy_score
+
+          from src.preprocessing import preprocess_data
+
+          with open("reports/metrics.json", encoding="utf-8") as file:
+              metrics = json.load(file)
+          model = joblib.load("models/model.pkl")
+
+          train = pd.read_csv("data/processed/train.csv")
+          train_target = train.pop("churn_next_month")
+          train_accuracy = accuracy_score(
+              train_target,
+              model.predict(preprocess_data(train)),
+          )
+          test_accuracy = float(metrics["accuracy"])
+          accuracy_gap_pct = max(0.0, train_accuracy - test_accuracy) * 100
+
+          min_accuracy = float(os.environ["MIN_ACCURACY"])
+          max_gap_pct = float(os.environ["MAX_ACCURACY_GAP_PCT"])
+          print(f"Test accuracy: {test_accuracy:.4f} (minimum {min_accuracy:.2f})")
+          print(f"Train accuracy: {train_accuracy:.4f}")
+          print(f"Train-test accuracy gap: {accuracy_gap_pct:.2f} pp (maximum {max_gap_pct:.2f})")
+
+          failures = []
+          if test_accuracy < min_accuracy:
+              failures.append("test accuracy below minimum")
+          if accuracy_gap_pct >= max_gap_pct:
+              failures.append("train-test accuracy gap exceeds maximum")
+          if failures:
+              print("QUALITY GATE FAILED: " + "; ".join(failures))
+              sys.exit(1)
+          print("Quality gate passed")
+          PY
+
+      - name: Commit and push retrained artifacts
+        if: steps.evaluate_drift.outputs.should_retrain == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add dvc.lock models/model.pkl models/selected_features.pkl reports/
+          if git diff --cached --quiet; then
+            echo "Artifacts are identical; no commit necessary."
+          else
+            git commit -m "chore: retrain model after drift detection [skip ci]"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+          fi
+
+      - name: Create GitHub issue alert on drift
+        if: always() && steps.evaluate_drift.outputs.drift_detected == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh issue create \
+            --title "[MLOps Alert] Production data drift detected ($(date +'%Y-%m-%d'))" \
+            --body-file reports/drift_alert.md
+
+      - name: Upload drift reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: churn-drift-reports
           path: |
+            reports/data_drift_report.csv
+            reports/drift_feature_results.csv
             reports/drift_report.json
             reports/drift_report.html
             reports/drift_alert.md
+          if-no-files-found: warn
+
+      - name: Log status when retraining is skipped
+        if: steps.evaluate_drift.outputs.should_retrain != 'true'
+        run: echo "No significant drift detected; model retraining was skipped."

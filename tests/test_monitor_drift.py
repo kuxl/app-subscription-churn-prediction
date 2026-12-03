@@ -1,7 +1,7 @@
 import pandas as pd
 import pytest
 
-from src.monitor_drift import InsufficientDataError, compare_data, resolve_reference_path
+from src.monitor_drift import InsufficientDataError, compare_data, generate_sample_data, resolve_reference_path
 
 
 def test_compare_data_requires_two_non_null_values_per_shared_feature():
@@ -52,3 +52,28 @@ def test_bundled_reference_detects_a_shifted_numeric_feature():
 
     spend_result = details.set_index("feature").loc["monthly_spend"]
     assert spend_result["drift_detected"]
+
+
+def test_generate_sample_data_can_simulate_drift_without_touching_reference(tmp_path):
+    reference_path = tmp_path / "reference.csv"
+    output_path = tmp_path / "monitoring" / "sample.csv"
+    reference = pd.DataFrame({"monthly_spend": [10.0, 20.0, 30.0, 40.0]})
+    reference.to_csv(reference_path, index=False)
+
+    generated_path = generate_sample_data(reference_path, output_path, simulate_drift=True)
+
+    summary, _ = compare_data(reference, pd.read_csv(generated_path))
+    assert summary["drift_detected"]
+    pd.testing.assert_frame_equal(pd.read_csv(reference_path), reference)
+
+
+def test_generate_sample_data_without_drift_matches_reference(tmp_path):
+    reference_path = tmp_path / "reference.csv"
+    output_path = tmp_path / "sample.csv"
+    reference = pd.DataFrame({"monthly_spend": [10.0, 20.0, 30.0, 40.0]})
+    reference.to_csv(reference_path, index=False)
+
+    generated_path = generate_sample_data(reference_path, output_path)
+
+    summary, _ = compare_data(reference, pd.read_csv(generated_path))
+    assert not summary["drift_detected"]

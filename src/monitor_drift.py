@@ -30,6 +30,7 @@ def resolve_reference_path(root: Path = ROOT) -> Path:
 REFERENCE_PATH = resolve_reference_path()
 REPORT_DIR = ROOT / "reports"
 INFERENCE_LOG_PATH = ROOT / "data" / "monitoring" / "inference_logs.csv"
+SAMPLE_CURRENT_PATH = ROOT / "data" / "monitoring" / "scheduled_sample.csv"
 ALPHA = 0.05
 METADATA_COLUMNS = {TARGET, "timestamp", "prediction", "churn_probability", "predicted_score"}
 
@@ -135,6 +136,35 @@ def write_report(summary: dict, details: pd.DataFrame, report_dir: Path = REPORT
     (report_dir / "drift_alert.md").write_text(f"# Data drift status: {status}\n\n- Generated: {summary['generated_at']}\n- Reference rows: {summary['reference_rows']}\n- Current rows: {summary['current_rows']}\n- Features tested: {summary['features_tested']}\n- Drifted features: {summary['drifted_features']}\n- Significance level: {summary['significance_level']}\n\n{summary['method_note']}\n", encoding="utf-8")
 
 
+def generate_sample_data(
+    reference_path: Path = REFERENCE_PATH,
+    output_path: Path = SAMPLE_CURRENT_PATH,
+    simulate_drift: bool = False,
+) -> Path:
+    reference_path, output_path = Path(reference_path), Path(output_path)
+    if not reference_path.exists():
+        raise FileNotFoundError(f"Reference training data not found: {reference_path}")
+    sample = pd.read_csv(reference_path)
+    if sample.empty:
+        raise ValueError(f"Reference training data is empty: {reference_path}")
+
+    if simulate_drift:
+        numeric_features = [
+            column
+            for column in sample.select_dtypes(include=np.number).columns
+            if column not in METADATA_COLUMNS and sample[column].nunique(dropna=True) > 2
+        ]
+        if not numeric_features:
+            raise ValueError("Cannot simulate drift without a continuous numeric feature")
+        feature = numeric_features[0]
+        shift = max(float(sample[feature].std()), 1.0) * 5
+        sample[feature] = sample[feature] + shift
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    sample.to_csv(output_path, index=False)
+    return output_path
+
+
 def run_drift(current_path: Path, reference_path: Path = REFERENCE_PATH, alpha: float = ALPHA) -> tuple[dict, pd.DataFrame]:
     current_path, reference_path = Path(current_path), Path(reference_path)
     if not reference_path.exists():
@@ -156,11 +186,23 @@ def load_inference_logs(log_path: Path = INFERENCE_LOG_PATH) -> pd.DataFrame:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Monitor subscription-churn input drift")
-    parser.add_argument("--current", default=str(INFERENCE_LOG_PATH))
-    parser.add_argument("--reference", default=str(REFERENCE_PATH))
+    parser.add_argument("--current")
+    parser.add_argument("--reference")
     parser.add_argument("--alpha", type=float, default=ALPHA)
+    parser.add_argument("--generate-sample-data", action="store_true")
+    parser.add_argument("--simulate-drift", action="store_true")
     args = parser.parse_args()
-    summary, _ = run_drift(args.current, args.reference, args.alpha)
+    if args.simulate_drift and not args.generate_sample_data:
+        parser.error("--simulate-drift requires --generate-sample-data")
+
+    reference_path = Path(args.reference) if args.reference else REFERENCE_PATH
+    if args.generate_sample_data:
+        current_path = Path(args.current) if args.current else SAMPLE_CURRENT_PATH
+        generate_sample_data(reference_path, current_path, args.simulate_drift)
+    else:
+        current_path = Path(args.current) if args.current else INFERENCE_LOG_PATH
+
+    summary, _ = run_drift(current_path, reference_path, args.alpha)
     print(json.dumps(summary, indent=2))
 
 

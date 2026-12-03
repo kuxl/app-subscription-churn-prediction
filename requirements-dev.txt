@@ -7,5 +7,5 @@ optuna
 xgboost
 ipykernel
 lightgbm
-dvc
+dvc==3.67.1
 pytest

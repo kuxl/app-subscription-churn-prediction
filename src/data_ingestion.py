@@ -10,7 +10,7 @@ TARGET = "churn_next_month"
 
 def main():
     if not RAW_PATH.exists():
-        raise FileNotFoundError(f"Dataset not found: {RAW_PATH}. Run `dvc pull` first.")
+        raise FileNotFoundError(f"Dataset not found: {RAW_PATH}. Ensure the raw CSV is present in the repository.")
 
     data = pd.read_csv(RAW_PATH)
     if data.empty:

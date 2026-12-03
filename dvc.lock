@@ -9,8 +9,8 @@ stages:
       size: 20149821
     - path: src/data_ingestion.py
       hash: md5
-      md5: 58dd32e44444690840aa4efdffb14149
-      size: 741
+      md5: 5f6e534195431f72e302abb4f5c38499
+      size: 768
     outs:
     - path: data/ingested/app_subscription.csv
       hash: md5
@@ -69,7 +69,7 @@ stages:
       hash: md5
       md5: 8b721400800a991eca5fbcaccacac3a8
       size: 118
-  model_training:
+  model_building:
     cmd: python src/train.py
     deps:
     - path: data/processed/train.csv

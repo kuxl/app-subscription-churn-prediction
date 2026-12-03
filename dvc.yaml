@@ -30,7 +30,7 @@ stages:
     outs:
       - models/selected_features.pkl
 
-  model_training:
+  model_building:
     cmd: python src/train.py
     deps:
       - src/train.py
